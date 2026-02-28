@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>專家級作文評分系統 完整版</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+body{font-family:Arial;padding:20px;max-width:1100px;margin:auto}
+textarea{width:100%;height:180px}
+button{margin:5px;padding:6px 12px}
+.section{margin-top:25px;border-top:1px solid #ccc;padding-top:15px}
+.record{border:1px solid #ddd;padding:8px;margin:5px 0}
+</style>
+</head>
+<body>
+
+<h2>專家級作文評分系統（完整版）</h2>
+
+年段：
+<select id="gradeLevel">
+<option value="Elementary">國小</option>
+<option value="Junior">國中</option>
+<option value="Senior">高中</option>
+</select>
+
+語言：
+<select id="langMode">
+<option value="ZH">中文模式</option>
+<option value="EN">English Mode</option>
+</select>
+
+<div class="section">
+<h3>作文內容</h3>
+<textarea id="essay"></textarea>
+<button onclick="evaluateEssay()">開始評分</button>
+</div>
+
+<div class="section">
+<h3>總分：<span id="totalScore">0</span></h3>
+<canvas id="radarChart"></canvas>
+</div>
+
+<div class="section">
+<h3>評語與分析</h3>
+<div id="feedbackArea"></div>
+</div>
+
+<div class="section">
+<h3>歷史紀錄</h3>
+<div id="historyArea"></div>
+<button onclick="clearHistory()">清空全部</button>
+</div>
+
+<div class="section">
+<button onclick="exportPDF()">匯出PDF報告</button>
+<button onclick="exportPDFWithChart()">匯出含雷達圖PDF</button>
+<button onclick="exportExcel()">匯出Excel</button>
+</div>
+
+<script>
+
+let radar;
+
+// ================= NLP 分析 =================
+
+function analyze(text){
+
+let sentences=text.split(/[。！？.!?]/).filter(s=>s.trim()!="");
+let avgLength=text.length/(sentences.length||1);
+
+let causal=(text.match(/因為|因此|所以|because|therefore/g)||[]).length;
+let contrast=(text.match(/但是|然而|however|although/g)||[]).length;
+
+let paragraphs=text.split(/\n+/).filter(p=>p.trim()!="");
+
+let argumentIndex=(avgLength/10)+(causal*2)+(contrast*3);
+
+return{
+avgLength:avgLength.toFixed(1),
+causal,
+contrast,
+paragraphs:paragraphs.length,
+argumentIndex:argumentIndex.toFixed(1)
+};
+}
+
+// ================= 評語 =================
+
+function generateFeedback(total){
+
+let grade=document.getElementById("gradeLevel").value;
+let lang=document.getElementById("langMode").value;
+
+if(lang==="EN"){
+if(total>80)return"Strong analytical depth and coherent argumentation.";
+if(total>60)return"Clear structure but limited sophistication.";
+return"Insufficient logical layering.";
+}
+
+if(grade==="Elementary"){
+if(total>80)return"內容豐富且條理清楚，非常棒！";
+if(total>60)return"架構完整，可以多舉例。";
+return"再加強理由說明與段落安排。";
+}
+if(grade==="Junior"){
+if(total>80)return"論證完整且層次清楚。";
+if(total>60)return"基本結構存在，但推論可更深入。";
+return"缺乏完整因果鏈。";
+}
+if(grade==="Senior"){
+if(total>80)return"論證成熟，邏輯鏈完整，具批判深度。";
+if(total>60)return"推論合理但缺乏進階層次。";
+return"論證層次與轉折控制不足。";
+}
+}
+
+// ================= 評分 =================
+
+function evaluateEssay(){
+
+let text=document.getElementById("essay").value;
+let n=analyze(text);
+
+let content=Math.min(40,text.length/8);
+let logic=n.causal*5+n.contrast*5;
+let structure=n.paragraphs>=3?20:10;
+
+let total=Math.round(content+logic+structure);
+document.getElementById("totalScore").innerText=total;
+
+drawRadar([content,logic,structure]);
+
+let feedback=generateFeedback(total);
+
+document.getElementById("feedbackArea").innerHTML=
+feedback+"<hr>"+
+"平均句長："+n.avgLength+"<br>"+
+"因果詞："+n.causal+"<br>"+
+"轉折詞："+n.contrast+"<br>"+
+"段落數："+n.paragraphs+"<br>"+
+"論證成熟度："+n.argumentIndex;
+
+saveRecord(total,n.argumentIndex);
+renderHistory();
+}
+
+// ================= 雷達圖 =================
+
+function drawRadar(scores){
+let ctx=document.getElementById("radarChart");
+if(radar)radar.destroy();
+
+radar=new Chart(ctx,{
+type:'radar',
+data:{
+labels:["內容","邏輯","結構"],
+datasets:[{label:"分數",data:scores}]
+}
+});
+}
+
+// ================= 本地資料庫 =================
+
+function saveRecord(score,index){
+let h=JSON.parse(localStorage.getItem("history")||"[]");
+h.push({time:new Date().toLocaleString(),score,index});
+localStorage.setItem("history",JSON.stringify(h));
+}
+
+function renderHistory(){
+let h=JSON.parse(localStorage.getItem("history")||"[]");
+let html="";
+h.forEach((r,i)=>{
+html+=`<div class="record">
+時間:${r.time}<br>
+分數:${r.score}<br>
+論證指數:${r.index}
+<button onclick="deleteRecord(${i})">刪除</button>
+</div>`;
+});
+document.getElementById("historyArea").innerHTML=html;
+}
+
+function deleteRecord(i){
+let h=JSON.parse(localStorage.getItem("history"));
+h.splice(i,1);
+localStorage.setItem("history",JSON.stringify(h));
+renderHistory();
+}
+
+function clearHistory(){
+localStorage.removeItem("history");
+renderHistory();
+}
+
+// ================= 匯出 =================
+
+function exportPDF(){
+const {jsPDF}=window.jspdf;
+let doc=new jsPDF();
+doc.text("作文評分報告",10,10);
+doc.text("總分："+document.getElementById("totalScore").innerText,10,20);
+doc.text(document.getElementById("feedbackArea").innerText,10,30);
+doc.save("作文報告.pdf");
+}
+
+function exportPDFWithChart(){
+const {jsPDF}=window.jspdf;
+let doc=new jsPDF();
+doc.text("作文評分報告(含圖表)",10,10);
+doc.text("總分："+document.getElementById("totalScore").innerText,10,20);
+
+let canvas=document.getElementById("radarChart");
+let img=canvas.toDataURL("image/png");
+doc.addImage(img,"PNG",15,30,180,120);
+
+doc.save("作文報告含圖表.pdf");
+}
+
+function exportExcel(){
+let h=JSON.parse(localStorage.getItem("history")||"[]");
+let data=[["時間","分數","論證指數"]];
+h.forEach(r=>data.push([r.time,r.score,r.index]));
+let ws=XLSX.utils.aoa_to_sheet(data);
+let wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"紀錄");
+XLSX.writeFile(wb,"作文紀錄.xlsx");
+}
+
+renderHistory();
+
+</script>
+</body>
+</html>
